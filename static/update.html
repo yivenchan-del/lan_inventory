@@ -1,0 +1,13 @@
+<!-- 放在顶部操作栏按钮组中 -->
+<select v-model="importMode" class="border border-slate-300 rounded-lg px-2.5 py-2 text-sm bg-white text-slate-700">
+  <option value="upsert">CSV 存在则更新</option>
+  <option value="insert">CSV 仅新增</option>
+</select>
+<input ref="csvInput" type="file" accept=".csv,text/csv" @change="handleCsvUpload" class="hidden" />
+<button
+  @click="triggerCsvSelect"
+  :disabled="importing"
+  class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium transition disabled:opacity-50"
+>
+  {{ importing ? '导入中...' : '导入 CSV' }}
+</button>
