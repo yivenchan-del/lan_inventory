@@ -1,0 +1,59 @@
+<!-- 放在顶部操作栏按钮组中 -->
+<select v-model="importMode" class="border border-slate-300 rounded-lg px-2.5 py-2 text-sm bg-white text-slate-700">
+  <option value="upsert">CSV 存在则更新</option>
+  <option value="insert">CSV 仅新增</option>
+</select>
+<input ref="csvInput" type="file" accept=".csv,text/csv" @change="handleCsvUpload" class="hidden" />
+<button
+  @click="triggerCsvSelect"
+  :disabled="importing"
+  class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium transition disabled:opacity-50"
+>
+  {{ importing ? '导入中...' : '导入 CSV' }}
+</button>
+
+
+
+const csvInput = ref(null);
+const importMode = ref('upsert');
+const importing = ref(false);
+
+function triggerCsvSelect() {
+  if (csvInput.value) {
+    csvInput.value.value = '';
+    csvInput.value.click();
+  }
+}
+
+async function handleCsvUpload(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+
+  importing.value = true;
+  try {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const res = await fetch(`/api/items/import-csv?mode=${encodeURIComponent(importMode.value)}`, {
+      method: 'POST',
+      body: formData,
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || `导入失败 (${res.status})`);
+    }
+
+    const errSummary = data.error_count
+      ? `，失败 ${data.error_count} 行（首条：第 ${data.errors[0].row} 行 - ${data.errors[0].reason}）`
+      : '';
+    showToast(
+      `CSV 导入完成：新增 ${data.inserted_count} 条，更新 ${data.updated_count} 条，跳过 ${data.skipped_count} 条${errSummary}`,
+      data.error_count ? 'info' : 'success'
+    );
+    await fetchItems();
+  } catch (err) {
+    showToast(err.message || 'CSV 导入失败', 'error');
+  } finally {
+    importing.value = false;
+  }
+}
