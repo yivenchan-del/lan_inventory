@@ -107,3 +107,81 @@ _____area______
     <span class="text-[11px] text-slate-400 opacity-0 group-hover:opacity-100 transition">编辑</span>
   </div>
 </td>
+
+const { createApp, ref, reactive, computed, nextTick, onMounted } = Vue;
+
+
+const editingArea = reactive({
+  productNo: null,
+  value: '',
+  saving: false,
+});
+let areaInputEl = null;
+
+function setAreaInputRef(el) {
+  if (el) areaInputEl = el;
+}
+
+async function startInlineArea(row) {
+  if (editingArea.saving) return;
+  editingArea.productNo = row.product_no;
+  editingArea.value = row.area_code ?? '';
+  await nextTick();
+  if (areaInputEl) {
+    areaInputEl.focus();
+    areaInputEl.select();
+  }
+}
+
+function cancelInlineArea() {
+  if (editingArea.saving) return;
+  editingArea.productNo = null;
+  editingArea.value = '';
+  areaInputEl = null;
+}
+
+async function saveInlineArea(row) {
+  if (editingArea.saving || editingArea.productNo !== row.product_no) return;
+
+  const trimmed = String(editingArea.value ?? '').trim();
+  const nextArea = trimmed === '' ? null : trimmed;
+
+  // 若值未发生变化，直接退出编辑态，省一次请求
+  if ((row.area_code ?? null) === nextArea) {
+    cancelInlineArea();
+    return;
+  }
+
+  editingArea.saving = true;
+  try {
+    const payload = {
+      ctf: row.ctf,
+      sku: row.sku,
+      qty: row.qty,
+      upc: row.upc,
+      description: row.description,
+      area_code: nextArea,
+    };
+
+    const res = await fetch(`/api/items/${encodeURIComponent(row.product_no)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail ? JSON.stringify(data.detail) : `保存失败 (${res.status})`);
+    }
+
+    // 原地更新当前行，保持滚动位置与筛选状态
+    row.area_code = data.area_code;
+    row.updated_at = data.updated_at;
+    editingArea.saving = false;
+    cancelInlineArea();
+    showToast(`已更新 ${row.product_no} 的 area_code -> ${data.area_code ?? 'NULL'}`, 'success');
+  } catch (err) {
+    editingArea.saving = false;
+    showToast(err.message || '保存 area_code 失败', 'error');
+  }
+}
+
