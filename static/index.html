@@ -8,7 +8,7 @@
   <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
 </head>
 <body class="bg-slate-100 text-slate-800 min-h-screen">
-  <div id="app" class="max-w-7xl mx-auto p-4 md:p-6 space-y-4">
+  <div id="app" class="max-w-9xl mx-auto p-4 md:p-6 space-y-4">
     <!-- 顶部标题与操作栏 -->
     <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
       <div>
@@ -34,6 +34,20 @@
         >
           刷新
         </button>
+        <!-- 放在顶部操作栏按钮组中 -->
+        <select v-model="importMode" class="border border-slate-300 rounded-lg px-2.5 py-2 text-sm bg-white text-slate-700">
+          <option value="upsert">CSV 存在则更新</option>
+          <option value="insert">CSV 仅新增</option>
+        </select>
+        <input ref="csvInput" type="file" accept=".csv,text/csv" @change="handleCsvUpload" class="hidden" />
+        <button
+          @click="triggerCsvSelect"
+          :disabled="importing"
+          class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium transition disabled:opacity-50"
+        >
+          {{ importing ? '导入中...' : '导入 CSV' }}
+        </button>
+
       </div>
     </div>
 
@@ -143,14 +157,51 @@
               <td class="py-2.5 px-3 text-slate-700">{{ displayVal(row.qty) }}</td>
               <td class="py-2.5 px-3 font-mono text-slate-600">{{ displayVal(row.upc) }}</td>
               <td class="py-2.5 px-3 text-slate-600 max-w-xs truncate" :title="row.description || ''">{{ displayVal(row.description) }}</td>
-              <td class="py-2.5 px-3">
-                <span
-                  v-if="row.area_code"
-                  class="inline-block px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-xs"
+              <td class="py-2.5 px-3 min-w-[170px]">
+                <!-- 编辑态 -->
+                <div v-if="editingArea.productNo === row.product_no" class="flex items-center gap-1.5">
+                  <input
+                    :ref="setAreaInputRef"
+                    v-model="editingArea.value"
+                    @keydown.enter.prevent="saveInlineArea(row)"
+                    @keydown.esc.prevent="cancelInlineArea"
+                    type="text"
+                    placeholder="留空则清空"
+                    :disabled="editingArea.saving"
+                    class="w-28 border border-blue-400 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                  />
+                  <button
+                    @click="saveInlineArea(row)"
+                    :disabled="editingArea.saving"
+                    class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {{ editingArea.saving ? '...' : '保存' }}
+                  </button>
+                  <button
+                    @click="cancelInlineArea"
+                    :disabled="editingArea.saving"
+                    class="px-1.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs whitespace-nowrap"
+                  >
+                    取消
+                  </button>
+                </div>
+
+                <!-- 展示态：点击直接进入编辑 -->
+                <div
+                  v-else
+                  @click="startInlineArea(row)"
+                  title="点击直接修改 area_code"
+                  class="group inline-flex items-center gap-1.5 cursor-pointer py-0.5 rounded hover:bg-slate-100 px-1 -mx-1"
                 >
-                  {{ row.area_code }}
-                </span>
-                <span v-else class="text-slate-400 text-xs">-</span>
+                  <span
+                    v-if="row.area_code"
+                    class="inline-block px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-xs"
+                  >
+                    {{ row.area_code }}
+                  </span>
+                  <span v-else class="text-slate-400 text-xs">-</span>
+                  <span class="text-[11px] text-slate-400 opacity-0 group-hover:opacity-100 transition">编辑</span>
+                </div>
               </td>
               <td class="py-2.5 px-3 text-xs text-slate-400 whitespace-nowrap">{{ row.updated_at }}</td>
               <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-2">
@@ -294,7 +345,8 @@
   </div>
 
   <script>
-    const { createApp, ref, reactive, computed, onMounted } = Vue;
+    const { createApp, ref, reactive, computed, nextTick, onMounted } = Vue;
+
 
     createApp({
       setup() {
@@ -363,6 +415,51 @@
 
         function displayVal(v) {
           return v === null || v === undefined || v === '' ? '-' : v;
+        }
+
+
+        const csvInput = ref(null);
+        const importMode = ref('upsert');
+        const importing = ref(false);
+
+        function triggerCsvSelect() {
+          if (csvInput.value) {
+            csvInput.value.value = '';
+            csvInput.value.click();
+          }
+        }
+
+        async function handleCsvUpload(event) {
+          const file = event.target.files?.[0];
+          if (!file) return;
+
+          importing.value = true;
+          try {
+            const formData = new FormData();
+            formData.append('file', file);
+
+            const res = await fetch(`/api/items/import-csv?mode=${encodeURIComponent(importMode.value)}`, {
+              method: 'POST',
+              body: formData,
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.detail || `导入失败 (${res.status})`);
+            }
+
+            const errSummary = data.error_count
+              ? `，失败 ${data.error_count} 行（首条：第 ${data.errors[0].row} 行 - ${data.errors[0].reason}）`
+              : '';
+            showToast(
+              `CSV 导入完成：新增 ${data.inserted_count} 条，更新 ${data.updated_count} 条，跳过 ${data.skipped_count} 条${errSummary}`,
+              data.error_count ? 'info' : 'success'
+            );
+            await fetchItems();
+          } catch (err) {
+            showToast(err.message || 'CSV 导入失败', 'error');
+          } finally {
+            importing.value = false;
+          }
         }
 
         async function fetchItems() {
@@ -451,6 +548,82 @@
           };
           formModal.open = true;
         }
+
+
+        const editingArea = reactive({
+          productNo: null,
+          value: '',
+          saving: false,
+        });
+        let areaInputEl = null;
+
+        function setAreaInputRef(el) {
+          if (el) areaInputEl = el;
+        }
+
+        async function startInlineArea(row) {
+          if (editingArea.saving) return;
+          editingArea.productNo = row.product_no;
+          editingArea.value = row.area_code ?? '';
+          await nextTick();
+          if (areaInputEl) {
+            areaInputEl.focus();
+            areaInputEl.select();
+          }
+        }
+
+        function cancelInlineArea() {
+          if (editingArea.saving) return;
+          editingArea.productNo = null;
+          editingArea.value = '';
+          areaInputEl = null;
+        }
+
+        async function saveInlineArea(row) {
+          if (editingArea.saving || editingArea.productNo !== row.product_no) return;
+
+          const trimmed = String(editingArea.value ?? '').trim();
+          const nextArea = trimmed === '' ? null : trimmed;
+
+          // 若值未发生变化，直接退出编辑态，省一次请求
+          if ((row.area_code ?? null) === nextArea) {
+            cancelInlineArea();
+            return;
+          }
+
+          editingArea.saving = true;
+          try {
+            const payload = {
+              ctf: row.ctf,
+              sku: row.sku,
+              qty: row.qty,
+              upc: row.upc,
+              description: row.description,
+              area_code: nextArea,
+            };
+
+            const res = await fetch(`/api/items/${encodeURIComponent(row.product_no)}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.detail ? JSON.stringify(data.detail) : `保存失败 (${res.status})`);
+            }
+
+            // 原地更新当前行，保持滚动位置与筛选状态
+            row.area_code = data.area_code;
+            row.updated_at = data.updated_at;
+            editingArea.saving = false;
+            cancelInlineArea();
+            showToast(`已更新 ${row.product_no} 的 area_code -> ${data.area_code ?? 'NULL'}`, 'success');
+          } catch (err) {
+            editingArea.saving = false;
+            showToast(err.message || '保存 area_code 失败', 'error');
+          }
+        }
+
 
         async function submitForm() {
           const d = formModal.data;
@@ -562,6 +735,11 @@
         onMounted(fetchItems);
 
         return {
+          csvInput,
+          importMode,
+          importing,
+          triggerCsvSelect,
+          handleCsvUpload,
           items,
           total,
           page,
@@ -591,6 +769,11 @@
           removeItem,
           openBatchModal,
           submitBatchAreaCode,
+          editingArea,
+          setAreaInputRef,
+          startInlineArea,
+          cancelInlineArea,
+          saveInlineArea
         };
       },
     }).mount('#app');
