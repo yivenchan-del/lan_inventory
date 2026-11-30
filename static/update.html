@@ -57,3 +57,53 @@ async function handleCsvUpload(event) {
     importing.value = false;
   }
 }
+
+
+_____area______
+
+<td class="py-2.5 px-3 min-w-[170px]">
+  <!-- 编辑态 -->
+  <div v-if="editingArea.productNo === row.product_no" class="flex items-center gap-1.5">
+    <input
+      :ref="setAreaInputRef"
+      v-model="editingArea.value"
+      @keydown.enter.prevent="saveInlineArea(row)"
+      @keydown.esc.prevent="cancelInlineArea"
+      type="text"
+      placeholder="留空则清空"
+      :disabled="editingArea.saving"
+      class="w-28 border border-blue-400 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+    />
+    <button
+      @click="saveInlineArea(row)"
+      :disabled="editingArea.saving"
+      class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium disabled:opacity-50 whitespace-nowrap"
+    >
+      {{ editingArea.saving ? '...' : '保存' }}
+    </button>
+    <button
+      @click="cancelInlineArea"
+      :disabled="editingArea.saving"
+      class="px-1.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs whitespace-nowrap"
+    >
+      取消
+    </button>
+  </div>
+
+  <!-- 展示态：点击直接进入编辑 -->
+  <div
+    v-else
+    @click="startInlineArea(row)"
+    title="点击直接修改 area_code"
+    class="group inline-flex items-center gap-1.5 cursor-pointer py-0.5 rounded hover:bg-slate-100 px-1 -mx-1"
+  >
+    <span
+      v-if="row.area_code"
+      class="inline-block px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-xs"
+    >
+      {{ row.area_code }}
+    </span>
+    <span v-else class="text-slate-400 text-xs">-</span>
+    <span class="text-[11px] text-slate-400 opacity-0 group-hover:opacity-100 transition">编辑</span>
+  </div>
+</td>
