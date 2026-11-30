@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>局域网物品库存管理后台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+  <div id="app" class="max-w-7xl mx-auto p-4 md:p-6 space-y-4">
+    <!-- 顶部标题与操作栏 -->
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-bold text-slate-900">局域网物品库存管理后台</h1>
+        <p class="text-xs text-slate-500 mt-0.5">仅 product_no 必填，其余字段可为空 · 支持勾选或粘贴单号批量更新 area_code</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          @click="openCreateModal"
+          class="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition"
+        >
+          + 新增物品
+        </button>
+        <button
+          @click="openBatchModal(selectedNos)"
+          class="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium transition"
+        >
+          批量修改 area_code<span v-if="selectedNos.length"> ({{ selectedNos.length }})</span>
+        </button>
+        <button
+          @click="fetchItems"
+          class="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition"
+        >
+          刷新
+        </button>
+      </div>
+    </div>
+
+    <!-- 消息提示 -->
+    <div v-if="toast.message" :class="toastClass" class="rounded-lg px-4 py-3 text-sm flex items-center justify-between shadow-sm">
+      <span>{{ toast.message }}</span>
+      <button @click="toast.message = ''" class="text-xs opacity-70 hover:opacity-100 ml-4">关闭</button>
+    </div>
+
+    <!-- 筛选区 -->
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <input
+          v-model="filters.product_no"
+          @keyup.enter="searchItems"
+          type="text"
+          placeholder="筛选 product_no"
+          class="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <input
+          v-model="filters.sku"
+          @keyup.enter="searchItems"
+          type="text"
+          placeholder="筛选 sku"
+          class="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <input
+          v-model="filters.upc"
+          @keyup.enter="searchItems"
+          type="text"
+          placeholder="筛选 upc"
+          class="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <input
+          v-model="filters.area_code"
+          @keyup.enter="searchItems"
+          type="text"
+          placeholder="筛选 area_code（填 __EMPTY__ 查空）"
+          class="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <div class="flex gap-2">
+          <button
+            @click="searchItems"
+            class="flex-1 bg-slate-800 hover:bg-slate-900 text-white rounded-lg px-3 py-2 text-sm font-medium transition"
+          >
+            查询
+          </button>
+          <button
+            @click="resetFilters"
+            class="bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg px-3 py-2 text-sm transition"
+          >
+            重置
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 数据表格 -->
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+            <tr>
+              <th class="py-3 px-3 w-10">
+                <input
+                  type="checkbox"
+                  :checked="allCurrentSelected"
+                  @change="toggleSelectAll($event.target.checked)"
+                  class="rounded border-slate-300"
+                />
+              </th>
+              <th class="py-3 px-3 font-semibold">product_no</th>
+              <th class="py-3 px-3 font-semibold">ctf</th>
+              <th class="py-3 px-3 font-semibold">sku</th>
+              <th class="py-3 px-3 font-semibold">qty</th>
+              <th class="py-3 px-3 font-semibold">upc</th>
+              <th class="py-3 px-3 font-semibold">description</th>
+              <th class="py-3 px-3 font-semibold">area_code</th>
+              <th class="py-3 px-3 font-semibold">updated_at</th>
+              <th class="py-3 px-3 font-semibold text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr v-if="loading">
+              <td colspan="10" class="py-8 text-center text-slate-400">加载中...</td>
+            </tr>
+            <tr v-else-if="items.length === 0">
+              <td colspan="10" class="py-8 text-center text-slate-400">暂无数据</td>
+            </tr>
+            <tr
+              v-for="row in items"
+              :key="row.product_no"
+              class="hover:bg-slate-50"
+              :class="{ 'bg-amber-50/50': selectedSet.has(row.product_no) }"
+            >
+              <td class="py-2.5 px-3">
+                <input
+                  type="checkbox"
+                  :checked="selectedSet.has(row.product_no)"
+                  @change="toggleRow(row.product_no, $event.target.checked)"
+                  class="rounded border-slate-300"
+                />
+              </td>
+              <td class="py-2.5 px-3 font-mono font-medium text-slate-900">{{ row.product_no }}</td>
+              <td class="py-2.5 px-3 text-slate-600">{{ displayVal(row.ctf) }}</td>
+              <td class="py-2.5 px-3 text-slate-600">{{ displayVal(row.sku) }}</td>
+              <td class="py-2.5 px-3 text-slate-700">{{ displayVal(row.qty) }}</td>
+              <td class="py-2.5 px-3 font-mono text-slate-600">{{ displayVal(row.upc) }}</td>
+              <td class="py-2.5 px-3 text-slate-600 max-w-xs truncate" :title="row.description || ''">{{ displayVal(row.description) }}</td>
+              <td class="py-2.5 px-3">
+                <span
+                  v-if="row.area_code"
+                  class="inline-block px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-xs"
+                >
+                  {{ row.area_code }}
+                </span>
+                <span v-else class="text-slate-400 text-xs">-</span>
+              </td>
+              <td class="py-2.5 px-3 text-xs text-slate-400 whitespace-nowrap">{{ row.updated_at }}</td>
+              <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-2">
+                <button @click="openEditModal(row)" class="text-blue-600 hover:underline text-xs font-medium">编辑</button>
+                <button @click="removeItem(row.product_no)" class="text-rose-600 hover:underline text-xs font-medium">删除</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- 分页 -->
+      <div class="px-4 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <div>共 {{ total }} 条记录 · 已勾选 {{ selectedNos.length }} 条</div>
+        <div class="flex items-center gap-2">
+          <button
+            :disabled="page <= 1"
+            @click="changePage(page - 1)"
+            class="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
+          >
+            上一页
+          </button>
+          <span>第 {{ page }} / {{ totalPages }} 页</span>
+          <button
+            :disabled="page >= totalPages"
+            @click="changePage(page + 1)"
+            class="px-2.5 py-1 rounded border border-slate-300 bg-white disabled:opacity-40"
+          >
+            下一页
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新增 / 编辑弹窗 -->
+    <div v-if="formModal.open" class="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+      <div class="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-lg p-5 space-y-4">
+        <div class="flex items-center justify-between border-b pb-3">
+          <h2 class="text-base font-bold">{{ formModal.mode === 'create' ? '新增物品记录' : '编辑物品记录' }}</h2>
+          <button @click="formModal.open = false" class="text-slate-400 hover:text-slate-600">✕</button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-slate-700 mb-1">
+              product_no <span class="text-rose-600">*</span>
+            </label>
+            <input
+              v-model="formModal.data.product_no"
+              :disabled="formModal.mode === 'edit'"
+              type="text"
+              placeholder="必填，例如 P-10001"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 disabled:bg-slate-100"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">ctf（可为空）</label>
+            <input v-model="formModal.data.ctf" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">sku（可为空）</label>
+            <input v-model="formModal.data.sku" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">qty（整数，可为空）</label>
+            <input v-model="formModal.data.qty" type="number" step="1" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">upc（可为空）</label>
+            <input v-model="formModal.data.upc" type="text" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-slate-700 mb-1">area_code（可为空）</label>
+            <input v-model="formModal.data.area_code" type="text" placeholder="例如 A-01-02" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-medium text-slate-700 mb-1">description（可为空）</label>
+            <textarea v-model="formModal.data.description" rows="2" class="w-full border border-slate-300 rounded-lg px-3 py-2"></textarea>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t">
+          <button @click="formModal.open = false" class="px-4 py-2 rounded-lg bg-slate-100 text-slate-700 text-sm">取消</button>
+          <button
+            @click="submitForm"
+            :disabled="submitting"
+            class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium disabled:opacity-50"
+          >
+            {{ submitting ? '保存中...' : '保存' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 批量更新 area_code 弹窗 -->
+    <div v-if="batchModal.open" class="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+      <div class="bg-white rounded-xl shadow-xl border border-slate-200 w-full max-w-lg p-5 space-y-4">
+        <div class="flex items-center justify-between border-b pb-3">
+          <h2 class="text-base font-bold">批量更新 area_code</h2>
+          <button @click="batchModal.open = false" class="text-slate-400 hover:text-slate-600">✕</button>
+        </div>
+
+        <div class="space-y-3 text-sm">
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">
+              目标 area_code（留空则将库区置为空值）
+            </label>
+            <input
+              v-model="batchModal.areaCode"
+              type="text"
+              placeholder="例如 B-03-04"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-700 mb-1">
+              待更新的 product_no 列表（支持换行、逗号或空格分隔）
+            </label>
+            <textarea
+              v-model="batchModal.rawNos"
+              rows="6"
+              placeholder="P001&#10;P002&#10;P003"
+              class="w-full border border-slate-300 rounded-lg px-3 py-2 font-mono text-xs"
+            ></textarea>
+            <p class="text-xs text-slate-500 mt-1">已解析 {{ parsedBatchNos.length }} 个不重复单号</p>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t">
+          <button @click="batchModal.open = false" class="px-4 py-2 rounded-lg bg-slate-100 text-slate-700 text-sm">取消</button>
+          <button
+            @click="submitBatchAreaCode"
+            :disabled="submitting || parsedBatchNos.length === 0"
+            class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-medium disabled:opacity-50"
+          >
+            {{ submitting ? '更新中...' : '确认批量更新' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const { createApp, ref, reactive, computed, onMounted } = Vue;
+
+    createApp({
+      setup() {
+        const items = ref([]);
+        const total = ref(0);
+        const page = ref(1);
+        const pageSize = ref(20);
+        const loading = ref(false);
+        const submitting = ref(false);
+        const selectedNos = ref([]);
+
+        const filters = reactive({
+          product_no: '',
+          sku: '',
+          upc: '',
+          area_code: '',
+        });
+
+        const toast = reactive({
+          message: '',
+          type: 'info',
+        });
+
+        const formModal = reactive({
+          open: false,
+          mode: 'create',
+          data: {
+            product_no: '',
+            ctf: '',
+            sku: '',
+            qty: null,
+            upc: '',
+            description: '',
+            area_code: '',
+          },
+        });
+
+        const batchModal = reactive({
+          open: false,
+          areaCode: '',
+          rawNos: '',
+        });
+
+        const selectedSet = computed(() => new Set(selectedNos.value));
+        const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)));
+        const allCurrentSelected = computed(() => {
+          if (!items.value.length) return false;
+          return items.value.every((r) => selectedSet.value.has(r.product_no));
+        });
+
+        const parsedBatchNos = computed(() => {
+          const parts = batchModal.rawNos.split(/[\s,;，；]+/).map((s) => s.trim()).filter(Boolean);
+          return [...new Set(parts)];
+        });
+
+        const toastClass = computed(() => {
+          if (toast.type === 'error') return 'bg-rose-50 text-rose-800 border border-rose-200';
+          if (toast.type === 'success') return 'bg-emerald-50 text-emerald-800 border border-emerald-200';
+          return 'bg-blue-50 text-blue-800 border border-blue-200';
+        });
+
+        function showToast(message, type = 'info') {
+          toast.message = message;
+          toast.type = type;
+        }
+
+        function displayVal(v) {
+          return v === null || v === undefined || v === '' ? '-' : v;
+        }
+
+        async function fetchItems() {
+          loading.value = true;
+          try {
+            const params = new URLSearchParams({
+              page: String(page.value),
+              page_size: String(pageSize.value),
+            });
+            if (filters.product_no.trim()) params.set('product_no', filters.product_no.trim());
+            if (filters.sku.trim()) params.set('sku', filters.sku.trim());
+            if (filters.upc.trim()) params.set('upc', filters.upc.trim());
+            if (filters.area_code.trim()) params.set('area_code', filters.area_code.trim());
+
+            const res = await fetch(`/api/items?${params.toString()}`);
+            if (!res.ok) throw new Error(`请求失败 (${res.status})`);
+            const data = await res.json();
+            items.value = data.items || [];
+            total.value = data.total || 0;
+          } catch (err) {
+            showToast(err.message || '加载失败', 'error');
+          } finally {
+            loading.value = false;
+          }
+        }
+
+        function searchItems() {
+          page.value = 1;
+          fetchItems();
+        }
+
+        function resetFilters() {
+          filters.product_no = '';
+          filters.sku = '';
+          filters.upc = '';
+          filters.area_code = '';
+          page.value = 1;
+          fetchItems();
+        }
+
+        function changePage(nextPage) {
+          page.value = nextPage;
+          fetchItems();
+        }
+
+        function toggleRow(productNo, checked) {
+          const next = new Set(selectedNos.value);
+          if (checked) next.add(productNo);
+          else next.delete(productNo);
+          selectedNos.value = [...next];
+        }
+
+        function toggleSelectAll(checked) {
+          const next = new Set(selectedNos.value);
+          for (const row of items.value) {
+            if (checked) next.add(row.product_no);
+            else next.delete(row.product_no);
+          }
+          selectedNos.value = [...next];
+        }
+
+        function openCreateModal() {
+          formModal.mode = 'create';
+          formModal.data = {
+            product_no: '',
+            ctf: '',
+            sku: '',
+            qty: null,
+            upc: '',
+            description: '',
+            area_code: '',
+          };
+          formModal.open = true;
+        }
+
+        function openEditModal(row) {
+          formModal.mode = 'edit';
+          formModal.data = {
+            product_no: row.product_no,
+            ctf: row.ctf ?? '',
+            sku: row.sku ?? '',
+            qty: row.qty,
+            upc: row.upc ?? '',
+            description: row.description ?? '',
+            area_code: row.area_code ?? '',
+          };
+          formModal.open = true;
+        }
+
+        async function submitForm() {
+          const d = formModal.data;
+          const productNo = String(d.product_no || '').trim();
+          if (!productNo) {
+            showToast('product_no 为必填项', 'error');
+            return;
+          }
+
+          let qtyVal = null;
+          if (d.qty !== '' && d.qty !== null && d.qty !== undefined) {
+            const parsed = Number(d.qty);
+            if (!Number.isInteger(parsed)) {
+              showToast('qty 必须为整数或留空', 'error');
+              return;
+            }
+            qtyVal = parsed;
+          }
+
+          const body = {
+            ctf: d.ctf,
+            sku: d.sku,
+            qty: qtyVal,
+            upc: d.upc,
+            description: d.description,
+            area_code: d.area_code,
+          };
+
+          submitting.value = true;
+          try {
+            const isCreate = formModal.mode === 'create';
+            const url = isCreate ? '/api/items' : `/api/items/${encodeURIComponent(productNo)}`;
+            const method = isCreate ? 'POST' : 'PUT';
+            const payload = isCreate ? { product_no: productNo, ...body } : body;
+
+            const res = await fetch(url, {
+              method,
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.detail ? JSON.stringify(data.detail) : `操作失败 (${res.status})`);
+            }
+
+            formModal.open = false;
+            showToast(isCreate ? `已新增 ${productNo}` : `已更新 ${productNo}`, 'success');
+            await fetchItems();
+          } catch (err) {
+            showToast(err.message || '保存失败', 'error');
+          } finally {
+            submitting.value = false;
+          }
+        }
+
+        async function removeItem(productNo) {
+          if (!confirm(`确定删除 ${productNo} 吗？`)) return;
+          try {
+            const res = await fetch(`/api/items/${encodeURIComponent(productNo)}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || `删除失败 (${res.status})`);
+            selectedNos.value = selectedNos.value.filter((n) => n !== productNo);
+            showToast(`已删除 ${productNo}`, 'success');
+            await fetchItems();
+          } catch (err) {
+            showToast(err.message || '删除失败', 'error');
+          }
+        }
+
+        function openBatchModal(initialNos = []) {
+          batchModal.areaCode = '';
+          batchModal.rawNos = initialNos.join('\n');
+          batchModal.open = true;
+        }
+
+        async function submitBatchAreaCode() {
+          if (!parsedBatchNos.value.length) return;
+          submitting.value = true;
+          try {
+            const res = await fetch('/api/items/batch-area-code', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                product_nos: parsedBatchNos.value,
+                area_code: batchModal.areaCode,
+              }),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              throw new Error(data.detail ? JSON.stringify(data.detail) : `批量更新失败 (${res.status})`);
+            }
+
+            batchModal.open = false;
+            const missingMsg = data.missing_product_nos?.length
+              ? `；未找到 ${data.missing_product_nos.length} 个单号（${data.missing_product_nos.slice(0, 5).join(', ')}）`
+              : '';
+            showToast(
+              `批量更新完成：匹配 ${data.matched_count}/${data.requested_count} 条，area_code -> ${data.area_code ?? 'NULL'}${missingMsg}`,
+              'success'
+            );
+            await fetchItems();
+          } catch (err) {
+            showToast(err.message || '批量更新失败', 'error');
+          } finally {
+            submitting.value = false;
+          }
+        }
+
+        onMounted(fetchItems);
+
+        return {
+          items,
+          total,
+          page,
+          pageSize,
+          totalPages,
+          loading,
+          submitting,
+          filters,
+          toast,
+          toastClass,
+          selectedNos,
+          selectedSet,
+          allCurrentSelected,
+          formModal,
+          batchModal,
+          parsedBatchNos,
+          displayVal,
+          fetchItems,
+          searchItems,
+          resetFilters,
+          changePage,
+          toggleRow,
+          toggleSelectAll,
+          openCreateModal,
+          openEditModal,
+          submitForm,
+          removeItem,
+          openBatchModal,
+          submitBatchAreaCode,
+        };
+      },
+    }).mount('#app');
+  </script>
+</body>
+</html>
