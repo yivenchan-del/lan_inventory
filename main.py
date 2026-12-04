@@ -119,6 +119,9 @@ class ItemUpdate(BaseModel):
         return _clean_str(v)
 
 
+def row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return dict(row)
+
 class BatchAreaCodeRequest(BaseModel):
     product_nos: list[str] = Field(..., min_length=1)
     area_code: str | None = None
@@ -142,9 +145,158 @@ class BatchAreaCodeRequest(BaseModel):
     def normalize_area_code(cls, v: Any) -> str | None:
         return _clean_str(v)
 
+@app.post("/api/items/batch-area-code")
+def batch_update_area_code(payload: BatchAreaCodeRequest) -> dict[str, Any]:
+    """批量更新记录的 area_code。
+    
+    product_no长度 <= 10 时按 product_no 更新；
+    product_no长度 > 10 时按 upc 更新。
+    """
 
-def row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
-    return dict(row)
+    nos = payload.product_nos
+    target_area = payload.area_code
+    chunk_size = 900
+
+    # 按规则拆分
+    product_nos = [n for n in nos if len(n) <= 10]
+    upcs = [n for n in nos if len(n) > 10]
+
+    matched_product_nos: list[str] = []
+    matched_upcs: list[str] = []
+    updated_count = 0
+
+    with get_conn() as conn:
+
+        # =========================
+        # 按 product_no 处理
+        # =========================
+        if product_nos:
+            for i in range(0, len(product_nos), chunk_size):
+                chunk = product_nos[i:i + chunk_size]
+                placeholders = ",".join("?" for _ in chunk)
+
+                found_rows = conn.execute(
+                    f"""
+                    SELECT product_no
+                    FROM inventory
+                    WHERE product_no IN ({placeholders})
+                    """,
+                    chunk,
+                ).fetchall()
+
+                matched_product_nos.extend(
+                    r["product_no"] for r in found_rows
+                )
+
+                cur = conn.execute(
+                    f"""
+                    UPDATE inventory
+                    SET area_code = ?,
+                        updated_at = datetime('now', 'localtime')
+                    WHERE product_no IN ({placeholders})
+                    """,
+                    [target_area, *chunk],
+                )
+
+                if cur.rowcount > 0:
+                    updated_count += cur.rowcount
+
+        # =========================
+        # 按 UPC 处理
+        # =========================
+        if upcs:
+            for i in range(0, len(upcs), chunk_size):
+                chunk = upcs[i:i + chunk_size]
+                placeholders = ",".join("?" for _ in chunk)
+
+                found_rows = conn.execute(
+                    f"""
+                    SELECT upc
+                    FROM inventory
+                    WHERE upc IN ({placeholders})
+                    """,
+                    chunk,
+                ).fetchall()
+
+                matched_upcs.extend(
+                    r["upc"] for r in found_rows
+                )
+
+                cur = conn.execute(
+                    f"""
+                    UPDATE inventory
+                    SET area_code = ?,
+                        updated_at = datetime('now', 'localtime')
+                    WHERE upc IN ({placeholders})
+                    """,
+                    [target_area, *chunk],
+                )
+
+                if cur.rowcount > 0:
+                    updated_count += cur.rowcount
+
+        conn.commit()
+
+    matched_set = set(matched_product_nos) | set(matched_upcs)
+
+    missing_nos = [
+        n for n in nos
+        if n not in matched_set
+    ]
+
+    return {
+        "area_code": target_area,
+        "requested_count": len(nos),
+        "matched_count": len(matched_set),
+        "updated_count": updated_count,
+        "missing_product_nos": missing_nos,
+    }
+
+
+# @app.post("/api/items/batch-area-code")
+# def batch_update_area_code(payload: BatchAreaCodeRequest) -> dict[str, Any]:
+#     """批量更新多条 product_no 记录的 area_code 为同一个值（传 null 或空字符串则置为 NULL）。"""
+#     nos = payload.product_nos
+#     target_area = payload.area_code
+#     chunk_size = 900  # 规避 SQLite 单次查询绑定参数上限（默认 999）
+
+#     matched_nos: list[str] = []
+#     updated_count = 0
+
+#     with get_conn() as conn:
+#         for i in range(0, len(nos), chunk_size):
+#             chunk = nos[i : i + chunk_size]
+#             placeholders = ",".join("?" for _ in chunk)
+
+#             found_rows = conn.execute(
+#                 f"SELECT product_no FROM inventory WHERE product_no IN ({placeholders})",
+#                 chunk,
+#             ).fetchall()
+#             matched_nos.extend(r["product_no"] for r in found_rows)
+
+#             cur = conn.execute(
+#                 f"""
+#                 UPDATE inventory
+#                 SET area_code = ?,
+#                     updated_at = datetime('now', 'localtime')
+#                 WHERE product_no IN ({placeholders})
+#                 """,
+#                 [target_area, *chunk],
+#             )
+#             updated_count += cur.rowcount
+
+#     matched_set = set(matched_nos)
+#     missing_nos = [n for n in nos if n not in matched_set]
+
+#     return {
+#         "area_code": target_area,
+#         "requested_count": len(nos),
+#         "matched_count": len(matched_nos),
+#         "updated_count": updated_count,
+#         "missing_product_nos": missing_nos,
+#     }
+
+
 
 
 @app.get("/api/items")
@@ -306,49 +458,6 @@ def delete_item(product_no: str) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail=f"未找到 product_no: {product_no}")
     return {"deleted": True, "product_no": product_no}
 
-
-@app.post("/api/items/batch-area-code")
-def batch_update_area_code(payload: BatchAreaCodeRequest) -> dict[str, Any]:
-    """批量更新多条 product_no 记录的 area_code 为同一个值（传 null 或空字符串则置为 NULL）。"""
-    nos = payload.product_nos
-    target_area = payload.area_code
-    chunk_size = 900  # 规避 SQLite 单次查询绑定参数上限（默认 999）
-
-    matched_nos: list[str] = []
-    updated_count = 0
-
-    with get_conn() as conn:
-        for i in range(0, len(nos), chunk_size):
-            chunk = nos[i : i + chunk_size]
-            placeholders = ",".join("?" for _ in chunk)
-
-            found_rows = conn.execute(
-                f"SELECT product_no FROM inventory WHERE product_no IN ({placeholders})",
-                chunk,
-            ).fetchall()
-            matched_nos.extend(r["product_no"] for r in found_rows)
-
-            cur = conn.execute(
-                f"""
-                UPDATE inventory
-                SET area_code = ?,
-                    updated_at = datetime('now', 'localtime')
-                WHERE product_no IN ({placeholders})
-                """,
-                [target_area, *chunk],
-            )
-            updated_count += cur.rowcount
-
-    matched_set = set(matched_nos)
-    missing_nos = [n for n in nos if n not in matched_set]
-
-    return {
-        "area_code": target_area,
-        "requested_count": len(nos),
-        "matched_count": len(matched_nos),
-        "updated_count": updated_count,
-        "missing_product_nos": missing_nos,
-    }
 
 
 @app.post("/api/items/import-csv")
