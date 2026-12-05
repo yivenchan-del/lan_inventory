@@ -145,6 +145,21 @@ class BatchAreaCodeRequest(BaseModel):
     def normalize_area_code(cls, v: Any) -> str | None:
         return _clean_str(v)
 
+@app.get("/api/items/{product_no}")
+def get_item(product_no: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT product_no, ctf, sku, qty, upc, description, area_code, updated_at
+            FROM inventory
+            WHERE product_no = ?
+            """,
+            (product_no,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"未找到 product_no: {product_no}")
+    return row_to_dict(row)
+
 @app.post("/api/items/batch-area-code")
 def batch_update_area_code(payload: BatchAreaCodeRequest) -> dict[str, Any]:
     """批量更新记录的 area_code。
@@ -358,20 +373,7 @@ def list_items(
     }
 
 
-@app.get("/api/items/{product_no}")
-def get_item(product_no: str) -> dict[str, Any]:
-    with get_conn() as conn:
-        row = conn.execute(
-            """
-            SELECT product_no, ctf, sku, qty, upc, description, area_code, updated_at
-            FROM inventory
-            WHERE product_no = ?
-            """,
-            (product_no,),
-        ).fetchone()
-    if not row:
-        raise HTTPException(status_code=404, detail=f"未找到 product_no: {product_no}")
-    return row_to_dict(row)
+
 
 
 @app.post("/api/items", status_code=201)
